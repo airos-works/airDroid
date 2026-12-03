@@ -99,6 +99,7 @@ mod ffi {
         pub fn ad_main_show();
         pub fn ad_main_set_status(text: *const libc::c_char, progress: f32);
         pub fn ad_main_set_multiwindow(on: i32);
+        pub fn ad_main_set_phase(phase: i32);
         pub fn ad_main_set_apps(
             count: i32,
             packages: *const *const libc::c_char,
@@ -240,6 +241,11 @@ mod imp {
     }
     pub fn main_set_multiwindow(on: bool) {
         unsafe { ffi::ad_main_set_multiwindow(on as i32) }
+    }
+    /// Where Android is, for the mobile view's state and Start/Stop button
+    /// (AD_PHASE_* in native/protocol.h).
+    pub fn main_set_phase(phase: i32) {
+        unsafe { ffi::ad_main_set_phase(phase) }
     }
     pub fn main_set_apps(apps: &[(String, String, Option<Vec<u8>>)]) {
         let pk: Vec<CString> = apps.iter().map(|a| c(&a.0)).collect();
@@ -386,6 +392,7 @@ mod imp {
         eprintln!("status: {text}");
     }
     pub fn main_set_multiwindow(on: bool) {}
+    pub fn main_set_phase(phase: i32) {}
     pub fn main_set_apps(apps: &[(String, String, Option<Vec<u8>>)]) {}
     pub fn open_file_panel() {}
     pub fn alert(title: &str, text: &str) {

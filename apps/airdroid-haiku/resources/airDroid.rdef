@@ -9,6 +9,9 @@ resource app_signature "application/x-vnd.airos-airDroid";
 // B_REFS_RECEIVED).
 resource app_flags B_SINGLE_LAUNCH;
 
+// air/OS Mobile: the windows have a touch presentation (native/mobile.cpp).
+resource(1, "Mobile Kit") #'MOBV' $"01";
+
 resource app_version {
 	major = 0,
 	middle = 1,

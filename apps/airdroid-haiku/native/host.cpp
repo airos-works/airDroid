@@ -76,6 +76,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "mobile-kit/MobileKit.h"
+#include "mobile.h"
+#include "protocol.h"
+
 
 extern "C" {
 
@@ -120,25 +124,10 @@ enum {
 	AD_ZOOM = 21,			// x, y, dx, dy: the frame BWindow::Zoom() chose
 };
 
-// AD_ACTION ids (the main window's menu and buttons)
-enum {
-	AD_ACT_SHOW_FULL_UI = 1,
-	AD_ACT_INSTALL_APK = 2,	// opens the file panel; the choice comes as AD_REFS
-	AD_ACT_STOP = 3,
-	AD_ACT_START = 4,
-	AD_ACT_REMOVE_APP = 5,	// text: package
-	AD_ACT_SETUP = 6,
-	AD_ACT_TOGGLE_MULTIWINDOW = 7,
-	AD_ACT_SETTINGS = 8,		// opens the settings window
-	AD_ACT_SAVE_SETTINGS = 9,	// text: "key=value" lines
-	AD_ACT_NEW_DATA = 10,		// set Android's data aside, start with new
-};
-
-static const uint32 kMsgAction = 'adAc';
 static const uint32 kMsgAppInvoked = 'adAp';
-static const uint32 kMsgRemoveApp = 'adRm';
 static const uint32 kMsgPresent = 'adPr';
 static const uint32 kMsgNewData = 'adNd';
+static const uint32 kMsgTellBounds = 'adTb';
 
 
 // #pragma mark - event queue
@@ -213,7 +202,8 @@ public:
 		fResizing(false),
 		fCaption(0),
 		fCaptionPress(false),
-		fMoving(false)
+		fMoving(false),
+		fFixed(false)
 	{
 		SetViewColor(B_TRANSPARENT_COLOR);
 		SetDrawingMode(B_OP_COPY);
@@ -330,6 +320,10 @@ public:
 
 	void SetBorderless(bool borderless) { fBorderless = borderless; }
 
+	/*!	Under air/OS Mobile the shell places the window: its edges and
+		Android's caption no longer move or resize it. */
+	void SetFixed(bool fixed) { fFixed = fixed; }
+
 	/*!	Multi-window: Android draws its caption bar in the top \a height
 		pixels of the window (0: none). Dragging it moves the window right
 		here, under the mouse, and Android gets the new bounds when the
@@ -357,7 +351,7 @@ public:
 
 	uint32 EdgesAt(BPoint where) const
 	{
-		if (!fBorderless)
+		if (!fBorderless || fFixed)
 			return 0;
 		BRect b = Bounds();
 		uint32 edges = 0;
@@ -417,7 +411,7 @@ public:
 			message->FindInt32("clicks", &event.clicks);
 		}
 		event.modifiers = modifiers();
-		if (fBorderless && where.y < fCaption && !fCaptionPress
+		if (fBorderless && !fFixed && where.y < fCaption && !fCaptionPress
 			&& event.buttons == B_PRIMARY_MOUSE_BUTTON) {
 			// a click on a caption button, or the start of a move: which
 			// one, the next mouse moves tell
@@ -598,6 +592,7 @@ private:
 	float		fCaption;
 	bool		fCaptionPress;
 	bool		fMoving;
+	bool		fFixed;
 	AdEvent		fPress;
 	BPoint		fPressScreen;
 
@@ -619,7 +614,9 @@ public:
 				| (borderless ? B_NOT_RESIZABLE | B_NOT_ZOOMABLE
 					| B_WILL_ACCEPT_FIRST_CLICK : 0)),
 		fId(id),
-		fZoomAsked(false)
+		fZoomAsked(false),
+		fBorderless(borderless),
+		fMobile(false)
 	{
 		fView = new AndroidView(Bounds(), id);
 		fView->SetBorderless(borderless);
@@ -632,9 +629,50 @@ public:
 		RemoveShortcut('A', B_COMMAND_KEY);
 		RemoveShortcut('W', B_COMMAND_KEY);
 		RemoveShortcut('Q', B_COMMAND_KEY);
+		// Under air/OS Mobile an Android app is a primary window: the shell
+		// fits it to the screen between its bars, and Android follows.
+		BMobileKit::PrepareWindow(this, [this](bool mobile) {
+			SetMobileView(mobile);
+		});
 	}
 
 	AndroidView* View() const { return fView; }
+
+	bool IsMobile() const { return fMobile; }
+
+	void SetMobileView(bool mobile)
+	{
+		if (mobile == fMobile)
+			return;
+		fMobile = mobile;
+		if (!mobile)
+			fLeftMobile = system_time();
+		fView->SetFixed(mobile);
+		uint32 fixed = B_NOT_RESIZABLE | B_NOT_ZOOMABLE;
+		if (mobile)
+			SetFlags(Flags() & ~fixed);
+		else if (fBorderless)
+			SetFlags(Flags() | fixed);
+		// once the shell has set the frame (this may run in the constructor)
+		PostMessage(kMsgTellBounds);
+	}
+
+	/*!	The shell placed or resized the window (rotation, the keyboard, the
+		desktop again): Android's task takes its frame. Without multi-window
+		the view's size changes Android's display (AD_WINDOW_RESIZED). */
+	virtual void FrameMoved(BPoint where)
+	{
+		BWindow::FrameMoved(where);
+		if (_ShellPlaces())
+			_TellBounds();
+	}
+
+	virtual void FrameResized(float width, float height)
+	{
+		BWindow::FrameResized(width, height);
+		if (_ShellPlaces())
+			_TellBounds();
+	}
 
 	/*!	The frame BWindow::Zoom() would give the window: the display the
 		window is on (or all of them, as the Screen preferences say) less
@@ -692,13 +730,55 @@ public:
 
 	virtual void MessageReceived(BMessage* message)
 	{
-		BWindow::MessageReceived(message);
+		switch (message->what) {
+			case BMobileKit::B_MOBILE_VIEW_CHANGED:
+				SetMobileView(message->GetBool("mobile", false));
+				break;
+			case kMsgTellBounds:
+				_TellBounds();
+				break;
+			default:
+				BWindow::MessageReceived(message);
+		}
 	}
 
 private:
+	// In the presentation, or just back from it (the shell restores the
+	// desktop frame after it said so).
+	bool _ShellPlaces() const
+	{
+		return fMobile || system_time() - fLeftMobile < 2000000;
+	}
+
+	void _TellBounds()
+	{
+		if (!fBorderless)
+			return;
+		BRect f = Frame();
+		// Android may not take the bounds quite as asked, and the engine
+		// then asks to move the window again: say the same at most once a
+		// second.
+		bigtime_t now = system_time();
+		if (f == fToldFrame && now - fToldTime < 1000000)
+			return;
+		fToldFrame = f;
+		fToldTime = now;
+		AdEvent event = MakeEvent(AD_TASK_BOUNDS, fId);
+		event.x = f.left;
+		event.y = f.top;
+		event.dx = f.Width() + 1;
+		event.dy = f.Height() + 1;
+		Push(event);
+	}
+
 	uint32			fId;
 	AndroidView*	fView;
 	bool			fZoomAsked;
+	bool			fBorderless;
+	bool			fMobile;
+	BRect			fToldFrame;
+	bigtime_t		fToldTime = 0;
+	bigtime_t		fLeftMobile = -10000000;
 };
 
 
@@ -709,6 +789,7 @@ struct AppEntry {
 	std::string package;
 	std::string name;
 	BBitmap* icon;
+	BBitmap* large;		// for the mobile view's grid; it takes it
 };
 
 
@@ -777,7 +858,8 @@ public:
 	MainWindow()
 		:
 		BWindow(BRect(100, 100, 520, 600), "airDroid", B_TITLED_WINDOW,
-			B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS)
+			B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS),
+		fIsMobile(false)
 	{
 		BMenuBar* bar = new BMenuBar("menu");
 		BMenu* file = new BMenu("File");
@@ -819,20 +901,64 @@ public:
 		BButton* install = new BButton("install", "Install App" B_UTF8_ELLIPSIS,
 			_Action(AD_ACT_INSTALL_APK));
 
+		fMenuBar = bar;
+		fDesktop = new BGroupView("desktop", B_VERTICAL, B_USE_DEFAULT_SPACING);
+		BLayoutBuilder::Group<>(fDesktop)
+			.SetInsets(B_USE_WINDOW_SPACING)
+			.Add(fStatus)
+			.Add(fProgress)
+			.Add(scroll, 1.0)
+			.AddGroup(B_HORIZONTAL)
+				.Add(install)
+				.AddGlue()
+				.Add(fShowButton)
+			.End();
+		// The touch presentation under air/OS Mobile (mobile.cpp)
+		fMobile = new MobileManager();
+		fMobile->Hide();
+
 		BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
 			.Add(bar)
-			.AddGroup(B_VERTICAL, B_USE_DEFAULT_SPACING)
-				.SetInsets(B_USE_WINDOW_SPACING)
-				.Add(fStatus)
-				.Add(fProgress)
-				.Add(scroll, 1.0)
-				.AddGroup(B_HORIZONTAL)
-					.Add(install)
-					.AddGlue()
-					.Add(fShowButton)
-				.End()
-			.End();
+			.Add(fDesktop, 1.0)
+			.Add(fMobile, 1.0);
 		SetSizeLimits(320, 4000, 300, 4000);
+		CenterOnScreen();
+		BMobileKit::PrepareWindow(this, [this](bool mobile) {
+			SetMobileView(mobile);
+		});
+	}
+
+	/*!	Between the desktop window and the touch presentation, as the
+		shell says (B_MOBILE_VIEW_CHANGED; the shell sets the frame). */
+	void SetMobileView(bool mobile)
+	{
+		if (mobile == fIsMobile)
+			return;
+		fIsMobile = mobile;
+		_SetVisible(fMenuBar, !mobile);
+		_SetVisible(fDesktop, !mobile);
+		_SetVisible(fMobile, mobile);
+		if (mobile) {
+			SetFlags(Flags() & ~B_AUTO_UPDATE_SIZE_LIMITS);
+			SetSizeLimits(0, 32768, 0, 32768);
+		} else {
+			// the layout's limits again, as when the window opened (the
+			// shell then restores the desktop frame)
+			SetFlags(Flags() | B_AUTO_UPDATE_SIZE_LIMITS);
+			InvalidateLayout(true);
+		}
+	}
+
+	bool IsMobile() const { return fIsMobile; }
+
+	void SetPhase(int32 phase)
+	{
+		fMobile->SetPhase(phase);
+	}
+
+	void ShowMobileSettings(const AdSettings& settings)
+	{
+		fMobile->SetSettings(settings);
 	}
 
 	virtual bool QuitRequested()
@@ -886,6 +1012,27 @@ public:
 				}
 				break;
 			}
+			case BMobileKit::B_MOBILE_VIEW_CHANGED:
+				SetMobileView(message->GetBool("mobile", false));
+				break;
+			case kMsgLaunchApp:
+				Push(MakeEvent(AD_APP_CLICKED, 0),
+					message->GetString("package", ""));
+				break;
+			case kMsgRemoveApp:
+			{
+				AdEvent event = MakeEvent(AD_ACTION, 0);
+				event.key = AD_ACT_REMOVE_APP;
+				Push(event, message->GetString("package", ""));
+				break;
+			}
+			case kMsgSaveSettings:
+			{
+				AdEvent event = MakeEvent(AD_ACTION, 0);
+				event.key = AD_ACT_SAVE_SETTINGS;
+				Push(event, message->GetString("text", ""));
+				break;
+			}
 			case kMsgAppInvoked:
 			{
 				int32 index = fApps->CurrentSelection();
@@ -901,6 +1048,7 @@ public:
 
 	void SetStatus(const char* text, float progress)
 	{
+		fMobile->SetStatus(text, progress);
 		fStatus->SetText(text);
 		if (progress < 0) {
 			if (!fProgress->IsHidden())
@@ -916,14 +1064,20 @@ public:
 	{
 		while (BListItem* item = fApps->RemoveItem((int32)0))
 			delete item;
-		for (size_t i = 0; i < apps.size(); i++)
+		std::vector<MobileApp> mobile;
+		for (size_t i = 0; i < apps.size(); i++) {
+			MobileApp app = { apps[i].package, apps[i].name, apps[i].large };
+			mobile.push_back(app);
 			fApps->AddItem(new AppItem(apps[i]));
+		}
+		fMobile->SetApps(mobile);
 		apps.clear();
 	}
 
 	void SetMultiWindow(bool on)
 	{
 		fMultiItem->SetMarked(on);
+		fMobile->SetMultiWindow(on);
 	}
 
 private:
@@ -934,11 +1088,23 @@ private:
 		return m;
 	}
 
+	static void _SetVisible(BView* view, bool visible)
+	{
+		if (visible && view->IsHidden(view))
+			view->Show();
+		else if (!visible && !view->IsHidden(view))
+			view->Hide();
+	}
+
 	BStringView*	fStatus;
 	BStatusBar*		fProgress;
 	BListView*		fApps;
 	BButton*		fShowButton;
 	BMenuItem*		fMultiItem;
+	BMenuBar*		fMenuBar;
+	BGroupView*		fDesktop;
+	MobileManager*	fMobile;
+	bool			fIsMobile;
 };
 
 
@@ -966,42 +1132,18 @@ public:
 				| B_CLOSE_ON_ESCAPE),
 		fPanel(NULL)
 	{
-		system_info info;
-		get_system_info(&info);
-		uint64 totalMB = info.max_pages * (uint64)B_PAGE_SIZE / (1024 * 1024);
-		uint32 maxCpus = info.cpu_count;
-
 		fRam = new BPopUpMenu("ram");
-		const uint32 sizes[] = { 2048, 3072, 4096, 6144, 8192, 12288, 16384 };
-		for (uint32 size : sizes) {
-			// at most three quarters of the machine (and the current value)
-			if (size > totalMB * 3 / 4 && size != ramMB)
-				continue;
-			BString label;
-			label << size / 1024 << " GB";
-			_AddItem(fRam, label, size, size == ramMB);
-		}
+		for (const auto& choice : AdMemoryChoices(ramMB))
+			_AddItem(fRam, choice.first, choice.second, choice.second == ramMB);
 		fCpus = new BPopUpMenu("cpus");
-		for (uint32 n = 1; n <= std::max(maxCpus, cpus); n++) {
-			BString label;
-			label << n;
-			_AddItem(fCpus, label, n, n == cpus);
-		}
+		for (const auto& choice : AdProcessorChoices(cpus))
+			_AddItem(fCpus, choice.first, choice.second, choice.second == cpus);
 		fGpu = new BPopUpMenu("gpu");
-		_AddItem(fGpu, "Automatic", 0, gpu == 0);
-		_AddItem(fGpu, "The GPU (virgl)", 1, gpu == 1);
-		_AddItem(fGpu, "The GPU, Vulkan too (experimental)", 3, gpu == 3);
-		_AddItem(fGpu, "Software (SwiftShader)", 2, gpu == 2);
+		for (const auto& choice : AdGraphicsChoices())
+			_AddItem(fGpu, choice.first, choice.second, choice.second == gpu);
 		fDpi = new BPopUpMenu("dpi");
-		const uint32 densities[] = { 0, 120, 160, 213, 240, 280, 320 };
-		for (uint32 d : densities) {
-			BString label;
-			if (d == 0)
-				label = "Android's default";
-			else
-				label << d << " dpi";
-			_AddItem(fDpi, label, d, d == dpi);
-		}
+		for (const auto& choice : AdDensityChoices())
+			_AddItem(fDpi, choice.first, choice.second, choice.second == dpi);
 		fTouch = new BCheckBox("touch", "Mouse clicks are touches", NULL);
 		fTouch->SetValue(touch ? B_CONTROL_ON : B_CONTROL_OFF);
 		fShare = new BCheckBox("share",
@@ -1074,16 +1216,15 @@ public:
 			}
 			case kMsgSettingsSave:
 			{
-				BString text;
-				text << "ram=" << _Value(fRam) << "\n"
-					<< "cpus=" << _Value(fCpus) << "\n"
-					<< "gpu=" << (_Value(fGpu) == 1 ? "virgl"
-						: _Value(fGpu) == 2 ? "none"
-						: _Value(fGpu) == 3 ? "venus" : "auto") << "\n"
-					<< "dpi=" << _Value(fDpi) << "\n"
-					<< "touch=" << (fTouch->Value() == B_CONTROL_ON ? 1 : 0) << "\n"
-					<< "share=" << (fShare->Value() == B_CONTROL_ON
-						? fSharePath->Text() : "") << "\n";
+				AdSettings settings;
+				settings.ramMB = _Value(fRam);
+				settings.cpus = _Value(fCpus);
+				settings.gpu = _Value(fGpu);
+				settings.dpi = _Value(fDpi);
+				settings.touch = fTouch->Value() == B_CONTROL_ON;
+				if (fShare->Value() == B_CONTROL_ON)
+					settings.share = fSharePath->Text();
+				BString text = AdSettingsText(settings);
 				AdEvent event = MakeEvent(AD_ACTION, 0);
 				event.key = AD_ACT_SAVE_SETTINGS;
 				Push(event, text.String());
@@ -1543,7 +1684,12 @@ ad_window_resize(uint32 id, int32 width, int32 height)
 	AndroidWindow* w = LockWindow(id);
 	if (w == NULL)
 		return;
-	w->ResizeTo(width - 1, height - 1);
+	// Under air/OS Mobile the window keeps the shell's frame; Android's
+	// task is told it again (the engine may follow a task that moved).
+	if (w->IsMobile())
+		w->PostMessage(kMsgTellBounds);
+	else
+		w->ResizeTo(width - 1, height - 1);
 	w->Unlock();
 }
 
@@ -1554,7 +1700,10 @@ ad_window_move(uint32 id, int32 x, int32 y)
 	AndroidWindow* w = LockWindow(id);
 	if (w == NULL)
 		return;
-	w->MoveTo(x, y);
+	if (w->IsMobile())
+		w->PostMessage(kMsgTellBounds);
+	else
+		w->MoveTo(x, y);
 	w->Unlock();
 }
 
@@ -1659,7 +1808,6 @@ ad_main_show(void)
 {
 	if (sMain == NULL) {
 		sMain = new MainWindow();
-		sMain->CenterOnScreen();
 		sMain->Show();
 		return;
 	}
@@ -1688,6 +1836,23 @@ void
 ad_settings_show(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
 	int touch, const char* share)
 {
+	// Under air/OS Mobile the main window shows them as its settings pages.
+	if (sMain != NULL && sMain->Lock()) {
+		bool mobile = sMain->IsMobile();
+		if (mobile) {
+			AdSettings settings;
+			settings.ramMB = ramMB;
+			settings.cpus = cpus;
+			settings.gpu = gpu;
+			settings.dpi = dpi;
+			settings.touch = touch != 0;
+			settings.share = share != NULL ? share : "";
+			sMain->ShowMobileSettings(settings);
+		}
+		sMain->Unlock();
+		if (mobile)
+			return;
+	}
 	static BMessenger sWindow;
 	if (sWindow.IsValid()) {
 		BMessage activate(B_SET_PROPERTY);
@@ -1700,6 +1865,17 @@ ad_settings_show(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
 		share);
 	sWindow = BMessenger(w);
 	w->Show();
+}
+
+
+/*! Where Android is: AD_PHASE_* (engine.rs Phase). */
+void
+ad_main_set_phase(int32 phase)
+{
+	if (sMain == NULL || !sMain->Lock())
+		return;
+	sMain->SetPhase(phase);
+	sMain->Unlock();
 }
 
 
@@ -1726,11 +1902,15 @@ ad_main_set_apps(int32 count, const char* const* packages,
 		e.name = names[i];
 		e.icon = IconFromPNG(icons[i], iconLengths[i],
 			(int32)AppItem::IconSize());
+		e.large = IconFromPNG(icons[i], iconLengths[i],
+			MobileManager::IconSize());
 		apps.push_back(e);
 	}
 	if (sMain == NULL || !sMain->Lock()) {
-		for (auto& a : apps)
+		for (auto& a : apps) {
 			delete a.icon;
+			delete a.large;
+		}
 		return;
 	}
 	sMain->SetApps(apps);

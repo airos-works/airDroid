@@ -37,14 +37,16 @@ pub enum Msg {
     UpgradeDone(Result<bool, String>, Option<UnixStream>),
 }
 
+/// Where Android is; the main window shows it (AD_PHASE_* in
+/// native/protocol.h: the discriminants).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    NotInstalled,
-    Downloading,
-    Stopped,
-    Starting,
-    Booted,
-    Stopping,
+    NotInstalled = 0,
+    Downloading = 1,
+    Stopped = 2,
+    Starting = 3,
+    Booted = 4,
+    Stopping = 5,
 }
 
 /// Things asked for before Android was up.
@@ -272,6 +274,11 @@ impl Engine {
         }
     }
 
+    fn set_phase(&mut self, phase: Phase) {
+        self.phase = phase;
+        host::main_set_phase(phase as i32);
+    }
+
     fn status(&self, text: &str) {
         host::main_set_status(text, -1.0);
     }
@@ -285,7 +292,7 @@ impl Engine {
         if images::installed(&self.paths.images()).is_some() {
             self.start_vm();
         } else {
-            self.phase = Phase::NotInstalled;
+            self.set_phase(Phase::NotInstalled);
             self.start_setup();
         }
         loop {
@@ -461,7 +468,7 @@ impl Engine {
         if self.phase == Phase::Downloading {
             return;
         }
-        self.phase = Phase::Downloading;
+        self.set_phase(Phase::Downloading);
         host::main_set_status("Downloading Android (LineageOS 20, about 1 GB)…", 0.0);
         let tx = self.tx.clone();
         let dir = self.paths.images();
@@ -486,11 +493,11 @@ impl Engine {
     fn setup_done(&mut self, r: Result<(), String>) {
         match r {
             Ok(()) => {
-                self.phase = Phase::Stopped;
+                self.set_phase(Phase::Stopped);
                 self.start_vm();
             }
             Err(e) => {
-                self.phase = Phase::NotInstalled;
+                self.set_phase(Phase::NotInstalled);
                 host::main_set_status(&format!("Could not download Android: {e}"), -1.0);
             }
         }
@@ -646,14 +653,16 @@ impl Engine {
         self.session = Some(session);
         self.present = cfg.present_socket().map(Present::new);
         self.vm = Some(cfg);
-        self.phase = Phase::Starting;
+        self.set_phase(Phase::Starting);
         self.android_started = false;
         self.epoch = Instant::now();
     }
 
     fn stop_vm(&mut self) {
         if let Some(s) = &self.session {
+            // (set_phase() would borrow all of self)
             self.phase = Phase::Stopping;
+            host::main_set_phase(Phase::Stopping as i32);
             self.status("Stopping Android…");
             let _ = s.send(&ToGuest::Shutdown);
             // QEMU exits when the guest powers off; don't wait forever
@@ -707,7 +716,7 @@ impl Engine {
             host::audio_close(stream);
         }
         if self.phase != Phase::NotInstalled {
-            self.phase = Phase::Stopped;
+            self.set_phase(Phase::Stopped);
         }
         self.status("Android is stopped.");
         if std::mem::take(&mut self.restart_after_stop) && !self.quitting {
@@ -813,7 +822,7 @@ impl Engine {
                 }
                 BootStage::FormattingData => self.status("Preparing Android's storage (first start)…"),
                 BootStage::Booted => {
-                    self.phase = Phase::Booted;
+                    self.set_phase(Phase::Booted);
                     self.status(&format!("Android is running ({:.0} s to start).", self.epoch.elapsed().as_secs_f32()));
                     for p in std::mem::take(&mut self.pending) {
                         self.request(p);
