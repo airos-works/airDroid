@@ -32,7 +32,7 @@ pub enum Msg {
     /// The stop thread saw QEMU exit (or killed it).
     QemuExited,
     SetupProgress(String, f32),
-    SetupDone(Result<(), String>),
+    SetupDone(String, Result<(), String>),
     /// `airdroid upgrade` finished: (message, images changed)
     UpgradeDone(Result<bool, String>, Option<UnixStream>),
 }
@@ -230,6 +230,7 @@ pub struct Engine {
     mics: HashMap<u32, Mic>,
     /// `airdroid` commands waiting for a guest answer, by request id
     waiters: HashMap<u32, UnixStream>,
+    upgrading: bool,
     restart_after_stop: bool,
 }
 
@@ -270,6 +271,7 @@ impl Engine {
             audio: Vec::new(),
             mics: HashMap::new(),
             waiters: HashMap::new(),
+            upgrading: false,
             restart_after_stop: false,
         }
     }
@@ -289,12 +291,7 @@ impl Engine {
         host::main_set_multiwindow(self.settings.multi_windows);
         self.start_control();
         self.handle_args(&args);
-        if images::installed(&self.paths.images()).is_some() {
-            self.start_vm();
-        } else {
-            self.set_phase(Phase::NotInstalled);
-            self.start_setup();
-        }
+        self.start_vm();
         loop {
             let timeout = self.next_vsync.saturating_duration_since(Instant::now());
             // audio credits need a short tick while streams are open
@@ -310,7 +307,7 @@ impl Engine {
                     self.vm_gone();
                 }
                 Ok(Msg::SetupProgress(text, p)) => host::main_set_status(&text, p),
-                Ok(Msg::SetupDone(r)) => self.setup_done(r),
+                Ok(Msg::SetupDone(flavour, r)) => self.setup_done(&flavour, r),
                 Ok(Msg::UpgradeDone(r, conn)) => self.upgrade_done(r, conn),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -402,12 +399,16 @@ impl Engine {
                 finish(&mut conn, "", 0);
             }
             R::Upgrade => {
-                if matches!(self.phase, Phase::Downloading | Phase::NotInstalled) {
+                if self.upgrading {
+                    return finish(&mut conn, "An Android update is already in progress", 1);
+                }
+                let dir = self.paths.images(&self.settings.flavour);
+                if self.phase == Phase::Downloading || images::installed(&dir).is_none() {
                     return finish(&mut conn, "Android is not installed yet", 1);
                 }
                 let _ = control::write_frame(&mut conn, control::OUT, b"Checking for newer Android images...\n");
+                self.upgrading = true;
                 let tx = self.tx.clone();
-                let dir = self.paths.images();
                 let flavour = self.settings.flavour.clone();
                 let cancel = self.cancel_setup.clone();
                 std::thread::spawn(move || {
@@ -469,9 +470,13 @@ impl Engine {
             return;
         }
         self.set_phase(Phase::Downloading);
-        host::main_set_status("Downloading Android (LineageOS 20, about 1 GB)…", 0.0);
+        host::main_set_status(if self.settings.flavour == "GAPPS" {
+            "Downloading Android with Google Play Store…"
+        } else {
+            "Downloading Android (LineageOS 20, about 1 GB)…"
+        }, 0.0);
         let tx = self.tx.clone();
-        let dir = self.paths.images();
+        let dir = self.paths.images(&self.settings.flavour);
         let flavour = self.settings.flavour.clone();
         let cancel = self.cancel_setup.clone();
         std::thread::spawn(move || {
@@ -486,11 +491,20 @@ impl Engine {
                 let _ = tx.send(Msg::SetupProgress(format!("{what}: {:.0} of {:.0} MB", mb(done), mb(total)), p));
             };
             let r = images::setup(&dir, images::Arch::host(), &flavour, &mut progress, &cancel).map(|_| ()).map_err(|e| e.to_string());
-            let _ = tx.send(Msg::SetupDone(r));
+            let _ = tx.send(Msg::SetupDone(flavour, r));
         });
     }
 
-    fn setup_done(&mut self, r: Result<(), String>) {
+    fn setup_done(&mut self, flavour: &str, r: Result<(), String>) {
+        if self.quitting {
+            return;
+        }
+        // The settings can change while a download is in flight.
+        if self.settings.flavour != flavour {
+            self.set_phase(Phase::Stopped);
+            self.start_vm();
+            return;
+        }
         match r {
             Ok(()) => {
                 self.set_phase(Phase::Stopped);
@@ -504,6 +518,7 @@ impl Engine {
     }
 
     fn upgrade_done(&mut self, r: Result<bool, String>, conn: Option<UnixStream>) {
+        self.upgrading = false;
         let (text, code) = match r {
             Ok(true) => ("Android was updated; it restarts now.".to_string(), 0),
             Ok(false) => ("Android is up to date.".to_string(), 0),
@@ -537,6 +552,11 @@ impl Engine {
 
     fn start_vm(&mut self) {
         if matches!(self.phase, Phase::Starting | Phase::Booted | Phase::Downloading) {
+            return;
+        }
+        let images = self.paths.images(&self.settings.flavour);
+        if images::installed(&images).is_none() {
+            self.start_setup();
             return;
         }
         let res = match Resources::find(Some(std::path::Path::new(&self.app_path))) {
@@ -591,7 +611,6 @@ impl Engine {
             (_, Some((env, true))) => ("virgl".to_string(), env),
             (_, Some(_)) => ("none".to_string(), Vec::new()), // llvmpipe only: SwiftShader is faster
         };
-        let images = self.paths.images();
         let share = self.shared_folder();
         let cfg = VmConfig {
             qemu: res.qemu,
@@ -610,6 +629,7 @@ impl Engine {
             height,
             dpi: self.settings.dpi,
             multi_windows: self.settings.multi_windows,
+            google_play: Some(self.settings.flavour == "GAPPS"),
             gpu,
             env,
             share,
@@ -1554,9 +1574,9 @@ impl Engine {
                     }
                 }
                 action::SETUP => {
-                    if self.session.is_none() {
-                        let _ = std::fs::remove_file(self.paths.images().join("installed.json"));
-                        let _ = std::fs::remove_file(self.paths.images().join("system.img"));
+                    if self.upgrading {
+                        self.status("An Android update is already in progress.");
+                    } else if self.session.is_none() {
                         self.start_setup();
                     } else {
                         host::alert("airDroid", "Stop Android before downloading it again.");
@@ -1587,7 +1607,9 @@ impl Engine {
                     let before = self.settings.clone();
                     self.settings.apply_text(&e.text);
                     self.settings.save(&self.paths.settings);
-                    if self.session.is_some() && self.settings != before {
+                    if self.phase == Phase::NotInstalled && self.settings.flavour != before.flavour {
+                        self.start_vm();
+                    } else if self.session.is_some() && self.settings != before {
                         host::main_set_status("Settings saved: they apply the next time Android starts.", -1.0);
                     }
                 }

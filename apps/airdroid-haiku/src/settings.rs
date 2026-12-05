@@ -64,7 +64,7 @@ impl Settings {
     }
 
     /// The settings window's answer: "key=value" lines (ram, cpus, gpu,
-    /// dpi, touch, share); unknown keys and bad values are ignored.
+    /// dpi, touch, play, share); unknown keys and bad values are ignored.
     pub fn apply_text(&mut self, text: &str) {
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -85,6 +85,8 @@ impl Settings {
                         self.dpi = n;
                     }
                 }
+                "play" if v == "1" => self.flavour = "GAPPS".into(),
+                "play" if v == "0" => self.flavour = "VANILLA".into(),
                 "touch" => self.mouse_as_touch = v == "1",
                 "share" => self.shared_folder = v.trim().to_string(),
                 _ => {}
@@ -108,6 +110,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn play_store_uses_the_existing_image_preference() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.flavour, "VANILLA");
+        s.apply_text("play=1\n");
+        let mut saved: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        saved.apply_text("touch=1\nplay=invalid\n");
+        assert_eq!(saved.flavour, "GAPPS");
+        saved.apply_text("play=0\n");
+        assert_eq!(saved.flavour, "VANILLA");
+    }
 
     #[test]
     fn settings_window_text() {

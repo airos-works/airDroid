@@ -56,6 +56,7 @@ struct AdSettings {
 	uint32 gpu = 0;
 	uint32 dpi = 0;
 	bool touch = false;
+	bool play = false;
 	std::string share;		// empty: no shared folder
 };
 
@@ -151,6 +152,7 @@ AdSettingsText(const AdSettings& settings)
 		<< "gpu=" << (settings.gpu == 1 ? "virgl" : settings.gpu == 2 ? "none"
 			: settings.gpu == 3 ? "venus" : "auto") << "\n"
 		<< "dpi=" << settings.dpi << "\n"
+		<< "play=" << (settings.play ? 1 : 0) << "\n"
 		<< "touch=" << (settings.touch ? 1 : 0) << "\n"
 		<< "share=" << settings.share.c_str() << "\n";
 	return text;

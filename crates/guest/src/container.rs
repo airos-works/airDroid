@@ -42,6 +42,7 @@ pub struct Config {
     pub height: u32,
     pub dpi: u32,
     pub multi_windows: bool,
+    pub google_play: Option<bool>,
     /// "none" (SwiftShader) or "virgl".
     pub gpu: String,
     /// The host's time zone (Olson ID), or empty.
@@ -52,7 +53,7 @@ pub struct Config {
 
 impl Config {
     pub fn from_cmdline(cmdline: &str) -> Config {
-        let mut c = Config { width: 1280, height: 800, dpi: 0, multi_windows: true, gpu: "none".into(), tz: String::new(), locale: String::new() };
+        let mut c = Config { width: 1280, height: 800, dpi: 0, multi_windows: true, google_play: None, gpu: "none".into(), tz: String::new(), locale: String::new() };
         for word in cmdline.split_whitespace() {
             let Some(kv) = word.strip_prefix("airdroid.") else { continue };
             let Some((k, v)) = kv.split_once('=') else { continue };
@@ -61,6 +62,7 @@ impl Config {
                 "height" => c.height = v.parse().unwrap_or(c.height),
                 "dpi" => c.dpi = v.parse().unwrap_or(0),
                 "multiwin" => c.multi_windows = v == "1",
+                "play" if v == "0" || v == "1" => c.google_play = Some(v == "1"),
                 "gpu" => c.gpu = v.to_string(),
                 "tz" => c.tz = v.to_string(),
                 "locale" => c.locale = v.to_string(),

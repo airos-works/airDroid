@@ -26,12 +26,50 @@ impl Paths {
         }
     }
 
-    pub fn images(&self) -> PathBuf {
-        self.data.join("images")
+    pub fn images(&self, flavour: &str) -> PathBuf {
+        let dir = self.data.join("images");
+        // Older releases kept one pair here. The OTA filename records its
+        // flavour. Manually supplied images without metadata used VANILLA.
+        if let Some(old) = airdroid_core::images::installed(&dir) {
+            if old.system.split('-').any(|part| part == flavour)
+                || (old.system.is_empty() && flavour == "VANILLA")
+            {
+                return dir;
+            }
+        }
+        dir.join(if flavour == "GAPPS" { "gapps" } else { "vanilla" })
     }
 
     pub fn userdata(&self) -> PathBuf {
         self.data.join("userdata.qcow2")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_stores_reuses_the_matching_legacy_images() {
+        let mut paths = Paths::new();
+        paths.data = std::env::temp_dir().join(format!("airdroid-store-paths-{}", std::process::id()));
+        let legacy = paths.data.join("images");
+        std::fs::create_dir_all(&legacy).unwrap();
+        for file in ["system.img", "vendor.img"] {
+            std::fs::write(legacy.join(file), b"").unwrap();
+        }
+        assert_eq!(paths.images("VANILLA"), legacy);
+        assert_ne!(paths.images("GAPPS"), legacy);
+        for (installed, other) in [("GAPPS", "VANILLA"), ("VANILLA", "GAPPS")] {
+            let record = airdroid_core::images::Installed {
+                system: format!("lineage-20.0-20260927-{installed}-waydroid_x86_64-system.zip"),
+                ..Default::default()
+            };
+            std::fs::write(legacy.join("installed.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+            assert_eq!(paths.images(installed), legacy);
+            assert_ne!(paths.images(other), legacy);
+        }
+        std::fs::remove_dir_all(paths.data).unwrap();
     }
 }
 

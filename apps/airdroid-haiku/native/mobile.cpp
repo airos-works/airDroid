@@ -902,6 +902,8 @@ MobileManager::_FillSettings()
 		AdChoiceLabel(AdGraphicsChoices(), s.gpu), "gpu"));
 	table->AddItem(ChoiceRow("Screen density",
 		AdChoiceLabel(AdDensityChoices(), s.dpi), "dpi"));
+	table->AddItem(SwitchRow("Google Play Store", "Switches Android images at the next start",
+		s.play, "play"));
 	table->AddItem(Header("Windows and input"));
 	table->AddItem(SwitchRow("Apps in their own windows",
 		"Each app fills the screen; off: Android's whole screen", fMultiWindow,
@@ -1087,6 +1089,8 @@ MobileManager::MessageReceived(BMessage* message)
 			}
 			if (which == "touch")
 				fSettings.touch = !fSettings.touch;
+			else if (which == "play")
+				fSettings.play = !fSettings.play;
 			else if (which == "share") {
 				if (fSettings.share.empty()) {
 					BPath home;

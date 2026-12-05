@@ -124,7 +124,7 @@ mod ffi {
         pub fn ad_mic_take(id: u32, out: *mut i16, max: usize) -> usize;
         pub fn ad_mic_close(id: u32);
         pub fn ad_mic_restart() -> i32;
-        pub fn ad_settings_show(ram_mb: u32, cpus: u32, gpu: u32, dpi: u32, touch: i32, share: *const libc::c_char);
+        pub fn ad_settings_show(ram_mb: u32, cpus: u32, gpu: u32, dpi: u32, touch: i32, play: i32, share: *const libc::c_char);
         pub fn ad_notify(
             id: u32,
             app: *const libc::c_char,
@@ -339,7 +339,7 @@ mod imp {
             "venus" => 3,
             _ => 0,
         };
-        unsafe { ffi::ad_settings_show(s.ram_mb as u32, s.cpus, gpu, s.dpi, s.mouse_as_touch as i32, c(&s.shared_folder).as_ptr()) }
+        unsafe { ffi::ad_settings_show(s.ram_mb as u32, s.cpus, gpu, s.dpi, s.mouse_as_touch as i32, (s.flavour == "GAPPS") as i32, c(&s.shared_folder).as_ptr()) }
     }
     pub fn notify(id: u32, app: &str, package: &str, title: &str, body: &str, image: Option<&airdroid_core::proto::NotifyImage>, png: Option<&[u8]>) {
         let (ip, w, h, rs, a) = match image {

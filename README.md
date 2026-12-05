@@ -33,6 +33,32 @@ airDroid starts a small Linux VM (QEMU with NVMM, the same stack as
 air/OS's Docker `linuxvm`) whose only job is that container. It uses
 Waydroid's own system and vendor images unchanged.
 
+## Installing apps from a store
+
+Open **Aurora Store** in airDroid's app list. Choose **Anonymous** or sign
+in, select an app, and choose **Install**. The first time, Android asks
+you to allow installs from Aurora Store. Confirm the installation and the
+app appears in airDroid and in Deskbar under **Applications → Android apps**.
+
+To use **Google Play Store**, enable it in airDroid's **Settings** and
+restart Android with **Android → Stop** followed by **Android → Start**.
+On the first start with Google Play enabled, airDroid downloads Waydroid's
+Google apps image. Open **Google Play Store** from the app list and sign in.
+Turning the setting off switches back on the next start. Apps you install
+and their data stay on the same disk. The images include different built-in
+apps, and Android can clear a built-in app's data when its package is
+absent from the selected image.
+
+If Google Play asks you to register the device, open the store once, then
+run this in the air/OS Terminal to get its Google Services Framework ID.
+
+```sh
+airdroid shell -u 0 "sqlite3 /data/data/com.google.android.gsf/databases/gservices.db \"SELECT value FROM main WHERE name='android_id'\""
+```
+
+Enter that number on [Google's device registration page](https://www.google.com/android/uncertified/)
+and restart Android after registration takes effect.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together,
 [docs/BUILDING.md](docs/BUILDING.md) to build and test, and
 [docs/STATUS.md](docs/STATUS.md) for where it stands.

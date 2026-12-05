@@ -1124,7 +1124,7 @@ static const uint32 kMsgShareChosen = 'adSC';
 class SettingsWindow : public BWindow {
 public:
 	SettingsWindow(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
-			bool touch, const char* share)
+			bool touch, bool play, const char* share)
 		:
 		BWindow(BRect(140, 140, 600, 460), "airDroid settings",
 			B_TITLED_WINDOW, B_ASYNCHRONOUS_CONTROLS | B_NOT_ZOOMABLE
@@ -1146,6 +1146,10 @@ public:
 			_AddItem(fDpi, choice.first, choice.second, choice.second == dpi);
 		fTouch = new BCheckBox("touch", "Mouse clicks are touches", NULL);
 		fTouch->SetValue(touch ? B_CONTROL_ON : B_CONTROL_OFF);
+		fPlay = new BCheckBox("play", "Enable Google Play Store", NULL);
+		fPlay->SetToolTip("Switches Android images at the next start. Built-in apps "
+			"missing from the selected image can lose their data.");
+		fPlay->SetValue(play ? B_CONTROL_ON : B_CONTROL_OFF);
 		fShare = new BCheckBox("share",
 			"Share a folder with Android (as /sdcard/airOS):",
 			new BMessage(kMsgShareToggled));
@@ -1169,6 +1173,7 @@ public:
 				.AddMenuField(new BMenuField("Graphics:", fGpu), 0, 2)
 				.AddMenuField(new BMenuField("Screen density:", fDpi), 0, 3)
 			.End()
+			.Add(fPlay)
 			.Add(fTouch)
 			.Add(fShare)
 			.AddGroup(B_HORIZONTAL)
@@ -1221,6 +1226,7 @@ public:
 				settings.cpus = _Value(fCpus);
 				settings.gpu = _Value(fGpu);
 				settings.dpi = _Value(fDpi);
+				settings.play = fPlay->Value() == B_CONTROL_ON;
 				settings.touch = fTouch->Value() == B_CONTROL_ON;
 				if (fShare->Value() == B_CONTROL_ON)
 					settings.share = fSharePath->Text();
@@ -1268,6 +1274,7 @@ private:
 	BPopUpMenu*		fCpus;
 	BPopUpMenu*		fGpu;
 	BPopUpMenu*		fDpi;
+	BCheckBox*		fPlay;
 	BCheckBox*		fTouch;
 	BCheckBox*		fShare;
 	BTextControl*	fSharePath;
@@ -1834,7 +1841,7 @@ ad_main_set_status(const char* text, float progress)
 	3 venus. */
 void
 ad_settings_show(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
-	int touch, const char* share)
+	int touch, int play, const char* share)
 {
 	// Under air/OS Mobile the main window shows them as its settings pages.
 	if (sMain != NULL && sMain->Lock()) {
@@ -1846,6 +1853,7 @@ ad_settings_show(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
 			settings.gpu = gpu;
 			settings.dpi = dpi;
 			settings.touch = touch != 0;
+			settings.play = play != 0;
 			settings.share = share != NULL ? share : "";
 			sMain->ShowMobileSettings(settings);
 		}
@@ -1862,7 +1870,7 @@ ad_settings_show(uint32 ramMB, uint32 cpus, uint32 gpu, uint32 dpi,
 		return;
 	}
 	SettingsWindow* w = new SettingsWindow(ramMB, cpus, gpu, dpi, touch != 0,
-		share);
+		play != 0, share);
 	sWindow = BMessenger(w);
 	w->Show();
 }

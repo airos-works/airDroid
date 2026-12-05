@@ -80,6 +80,8 @@ pub struct VmConfig {
     pub height: u32,
     pub dpi: u32,
     pub multi_windows: bool,
+    /// Apply the host's Play Store setting. None leaves a custom image as supplied.
+    pub google_play: Option<bool>,
     /// "none" (Android renders with SwiftShader), "virgl" (virtio-gpu with
     /// virglrenderer on the host's GPU through EGL) or "venus" (virgl for
     /// OpenGL ES, and Vulkan through Venus on the host's Vulkan driver).
@@ -136,7 +138,11 @@ impl VmConfig {
             self.dpi,
             if self.multi_windows { 1 } else { 0 },
             self.gpu
-        ) + if self.present_socket().is_some() { " airdroid.present=host" } else { "" }
+        ) + match self.google_play {
+            Some(true) => " airdroid.play=1",
+            Some(false) => " airdroid.play=0",
+            None => "",
+        } + if self.present_socket().is_some() { " airdroid.present=host" } else { "" }
             + &self
                 .timezone
                 .as_deref()
@@ -473,6 +479,7 @@ mod tests {
             height: 800,
             dpi: 0,
             multi_windows: true,
+            google_play: None,
             gpu: "none".into(),
             env: Vec::new(),
             share: None,

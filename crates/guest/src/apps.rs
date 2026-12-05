@@ -48,6 +48,19 @@ fn shell_user(argv: &[&str]) -> Result<String, String> {
     exec::android_output_as(argv, Some(exec::AID_SHELL)).map_err(|e| e.to_string())
 }
 
+/// Play updates itself into /data/app. Switching the system image alone
+/// therefore leaves a launchable copy on a previously Google-enabled disk.
+pub fn set_google_play(enabled: bool) -> Result<(), String> {
+    let package = "com.android.vending";
+    let opposite = if enabled { "-d" } else { "-e" };
+    let packages = shell_user(&["/system/bin/pm", "list", "packages", opposite, "--user", "0", package])?;
+    if packages.lines().any(|line| line.trim() == "package:com.android.vending") {
+        let action = if enabled { "enable" } else { "disable-user" };
+        shell_user(&["/system/bin/pm", action, "--user", "0", package])?;
+    }
+    Ok(())
+}
+
 /// `package/class` of the app's launcher activity.
 fn launcher_activity(package: &str) -> Result<String, String> {
     let out = sh(&["/system/bin/cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", package])?;

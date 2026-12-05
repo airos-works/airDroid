@@ -310,7 +310,7 @@ fn boot(link: &HostLink, cfg: &container::Config, inbox: &Arc<compositor::Inbox>
     // boot watcher
     {
         let link = link.clone();
-        let multi = cfg.multi_windows;
+        let google_play = cfg.google_play;
         let tz = cfg.tz.clone();
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
@@ -342,7 +342,11 @@ fn boot(link: &HostLink, cfg: &container::Config, inbox: &Arc<compositor::Inbox>
                     status(&link, BootStage::Stuck, &why);
                 }
                 if exec::getprop("sys.boot_completed") == "1" {
-                    let _ = multi;
+                    if let Some(enabled) = google_play {
+                        if let Err(e) = apps::set_google_play(enabled) {
+                            logf!("could not apply Google Play Store setting: {e}");
+                        }
+                    }
                     link.send(&ToHost::Density { dpi: apps::density() });
                     status(&link, BootStage::Booted, &format!("Android booted in {:.1} s", start.elapsed().as_secs_f32()));
                     apps::prepare_desktop();

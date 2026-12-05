@@ -1,7 +1,7 @@
 //! airdroid-dev: boot the airDroid VM headless and drive it.
 //!
 //!   airdroid-dev --images DIR --guest build/x86_64 --state DIR [--ram MB]
-//!                [--cpus N] [--size WxH] [--dpi N] [--multiwin 0|1]
+//!                [--cpus N] [--size WxH] [--dpi N] [--multiwin 0|1] [--play 0|1]
 //!                [--cmd FIFO]
 //!
 //! Commands (one per line, from stdin or the --cmd FIFO):
@@ -94,6 +94,7 @@ fn main() {
         height,
         dpi,
         multi_windows: multi,
+        google_play: arg(&args, "--play").map(|v| v == "1"),
         gpu: arg(&args, "--gpu").unwrap_or_else(|| "none".into()),
         env: Vec::new(),
         share: arg(&args, "--share").map(PathBuf::from),
