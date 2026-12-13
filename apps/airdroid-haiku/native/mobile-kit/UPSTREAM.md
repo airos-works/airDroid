@@ -1,18 +1,15 @@
 # air/OS Mobile Kit
 
-`MobileKit.h` is Mobile Kit version 3 from the air/OS Haiku fork (MIT
-license), pinned so that airDroid builds the same with any SDK.
+`MobileKit.h` is an unmodified copy of [Mobile Kit version 5](https://github.com/airos-works/haiku/blob/decfedcd3869a716ccfecb449a1529575c7d7696/headers/os/MobileKit.h)
+from the air/OS Haiku fork. Pinning the header keeps the native controls
+consistent across SDKs, including those that predate Mobile Kit.
 
-[Upstream header at 1b43406](https://github.com/airos-works/haiku/blob/1b434062978aed74ffa79a062faaf4d28b8966b5/headers/os/MobileKit.h)
+Mobile Kit adapts outlines from [Material Design Icons 7.4.47](https://github.com/Templarian/MaterialDesign-SVG/tree/v7.4.47)
+by Pictogrammers and contributors to Haiku BShape paths. The
+outlines are licensed under Apache 2.0. The rest of the header is
+distributed under the MIT license.
 
-Local change, from upstream commit 610010f56c (branch mobile-shell-prefs-a,
-not yet on master): `TableView::Invoke()` sends a row's message only for
-`B_CONTROL_INVOKED`, so that a tap no longer sends it twice (once when the
-selection changes, once on release). Drop it when the pinned copy is updated.
-
-Second local change, as upstream did in commit fd6760ec84 (branch
-mobile-views): `Detail::ThreadSkin()` keeps the skin in a Haiku TLS slot
-(`tls_allocate()`, `tls_address()`) instead of a `thread_local`. Haiku has
-no static TLS block: in airDroid's binary, a PIE linked by rustc, the
-`thread_local` needed an `R_X86_64_TPOFF64` relocation, which the runtime
-loader rejects ("Troubles relocating: Bad data").
+Keep the upstream use of a Haiku TLS slot in `Detail::ThreadSkin()`.
+Static thread-local storage can produce relocations that Haiku's loader
+cannot resolve in a Rust executable. Check x86_64 builds with
+`readelf -rW BIN | grep TPOFF64` and `objdump -d BIN | grep '%fs:'`.
